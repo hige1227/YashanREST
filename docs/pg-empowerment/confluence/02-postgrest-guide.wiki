@@ -1,0 +1,241 @@
+h1. PostgREST 使用指南
+
+{info:title=什么是 PostgREST}
+PostgREST 是一个用 Haskell 编写的轻量级 Web 服务，它能把 PostgreSQL 数据库直接转换为 RESTful API。
+建表即获得 CRUD 端点，建视图即获得分析 API，*替代 20+ 个 Controller 方法，后端代码为零*。
+GitHub 24k+ Star，活跃维护，已在多个企业使用。
+{info}
+
+{toc:minLevel=2|maxLevel=3}
+
+h2. 工作原理
+
+h3. 第 1 步：Schema 内省
+
+PostgREST 启动时读取 PostgreSQL 的系统目录（{{pg_catalog}} / {{information_schema}}），获取：
+
+* 所有表和视图的结构（列名、数据类型）
+* 主键和唯一约束
+* 外键关系（用于自动 JOIN）
+* 角色权限（GRANT / REVOKE）
+
+在内存中构建 Schema Cache，作为 HTTP → SQL 翻译的基础。
+
+h3. 第 2 步：URL → SQL 自动翻译
+
+PostgREST 将 URL 参数翻译为标准 SQL，带类型检查和参数化查询（防 SQL 注入）：
+
+|| URL 参数 || 生成的 SQL || 说明 ||
+| {{?status=eq.shipped}} | WHERE status = 'shipped' | 等值过滤 |
+| {{?price=gt.100}} | WHERE price > 100 | 范围过滤（自动识别 numeric 类型） |
+| {{?name=like.*solar*}} | WHERE name LIKE '%solar%' | 模糊搜索 |
+| {{?order=date.desc}} | ORDER BY date DESC | 排序 |
+| {{?limit=10&offset=20}} | LIMIT 10 OFFSET 20 | 分页 |
+| {{?select=id,name,customers(country)}} | SELECT ... JOIN customers ... | 自动关联（Resource Embedding） |
+
+h3. 第 3 步：表/视图 → API 端点
+
+* *TABLE* → 自动生成 GET / POST / PATCH / DELETE
+* *VIEW* → 只生成 GET（视图默认只读）
+* *VIEW + INSTEAD OF 触发器* → 也支持写入
+
+{tip:title=最佳实践}
+生产环境建议使用 SQL 视图封装业务逻辑，而非直接暴露表。视图让 DBA 精确控制暴露哪些数据。
+{tip}
+
+h3. 第 4 步：PG 原生权限
+
+PostgREST 不自己做权限，完全依赖 PG 原生 ROLE 体系：
+
+{code:sql}
+-- 匿名角色：只读
+CREATE ROLE web_anon NOLOGIN;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO web_anon;
+
+-- 认证角色：可读写
+CREATE ROLE web_user NOLOGIN;
+GRANT ALL ON orders TO web_user;
+
+-- 认证用户，PostgREST 用此角色连接数据库
+CREATE ROLE authenticator LOGIN PASSWORD 'your-password';
+GRANT web_anon TO authenticator;
+GRANT web_user TO authenticator;
+{code}
+
+{{GRANT SELECT}} = 只读 API，不需要应用层鉴权代码。
+
+h2. URL 参数完整语法
+
+h3. 过滤运算符
+
+|| 运算符 || 含义 || 示例 ||
+| eq | 等于 | {{?status=eq.shipped}} |
+| neq | 不等于 | {{?status=neq.cancelled}} |
+| gt | 大于 | {{?price=gt.100}} |
+| gte | 大于等于 | {{?price=gte.100}} |
+| lt | 小于 | {{?price=lt.50}} |
+| lte | 小于等于 | {{?price=lte.50}} |
+| like | 模糊匹配 | {{?name=like.*solar*}} |
+| ilike | 不区分大小写模糊 | {{?name=ilike.*solar*}} |
+| in | 在列表中 | {{?status=in.(shipped,delivered)}} |
+| is | IS（null/true/false） | {{?deleted_at=is.null}} |
+
+h3. 排序
+
+{code:none}
+# 单字段排序
+GET /orders?order=order_date.desc
+
+# 多字段排序
+GET /orders?order=status.asc,order_date.desc
+{code}
+
+h3. 分页
+
+{code:none}
+# 分页
+GET /orders?limit=10&offset=20
+
+# 获取总数（通过 Content-Range 响应头）
+GET /orders?limit=10&offset=0
+Header: Prefer: count=exact
+
+# 响应头
+Content-Range: 0-9/50    ← 共 50 条
+{code}
+
+底层使用 {{COUNT(*) OVER()}} 窗口函数，一次查询拿到数据和总数。
+
+h3. 字段选择
+
+{code:none}
+# 只返回特定字段
+GET /orders?select=id,status,total_amount
+
+# 关联查询（需要外键或视图）
+GET /orders?select=id,status,customers(name,country)
+
+# 重命名返回字段
+GET /orders?select=order_id:id,amount:total_amount
+{code}
+
+h3. 逻辑组合
+
+{code:none}
+# AND（默认）
+GET /orders?status=eq.shipped&total_amount=gt.100
+
+# OR
+GET /orders?or=(status.eq.shipped,status.eq.delivered)
+
+# 复杂组合
+GET /orders?and=(status.eq.shipped,or(total_amount.gt.500,customer_id.eq.1))
+{code}
+
+h2. Docker Compose 部署
+
+{code:yaml}
+version: '3.8'
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: demo_db
+      POSTGRES_PASSWORD: your-password
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./sql:/docker-entrypoint-initdb.d   # SQL 初始化脚本
+    ports:
+      - "5432:5432"
+
+  postgrest:
+    image: postgrest/postgrest:v12.2.3
+    environment:
+      PGRST_DB_URI: postgres://authenticator:your-password@postgres:5432/demo_db
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_ANON_ROLE: web_anon
+      PGRST_OPENAPI_SERVER_PROXY_URI: http://localhost:3000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - postgres
+
+  swagger:
+    image: swaggerapi/swagger-ui
+    environment:
+      API_URL: http://localhost:3000
+    ports:
+      - "8080:8080"
+{code}
+
+h2. 前端对接示例
+
+h3. Axios 封装
+
+{code:javascript}
+import axios from 'axios'
+
+const api = axios.create({
+  baseURL: '/api',  // Nginx 反向代理到 PostgREST
+  headers: { 'Prefer': 'count=exact' }  // 返回总数
+})
+
+// 订单列表（筛选 + 分页）
+export function getOrders({ status, country, page, pageSize }) {
+  const params = {
+    limit: pageSize,
+    offset: (page - 1) * pageSize,
+    order: 'order_date.desc'
+  }
+  if (status) params.status = `eq.${status}`
+  if (country) params.country = `eq.${country}`
+  return api.get('/orders', { params })
+}
+
+// 从 Content-Range 头解析总数
+function parseTotal(response) {
+  const range = response.headers['content-range']
+  return range ? parseInt(range.split('/')[1]) : 0
+}
+{code}
+
+h3. 请求流程
+
+{code:none}
+前端请求：GET /api/orders?status=eq.shipped&limit=10
+  ↓ Nginx 反向代理（去掉 /api 前缀）
+PostgREST：GET /orders?status=eq.shipped&limit=10
+  ↓ 翻译为 SQL
+PG 执行：SELECT * FROM orders WHERE status='shipped' LIMIT 10
+{code}
+
+h2. 生产环境建议
+
+h3. 安全加固
+
+|| 项目 || Demo 状态 || 生产建议 ||
+| API 认证 | 匿名访问 (web_anon) | 接入 JWT / OAuth，配置 PGRST_JWT_SECRET |
+| HTTPS | 无 | Nginx 配置 SSL 证书 |
+| 行级安全 | 未启用 | 启用 PG RLS，按用户/角色过滤数据 |
+| 速率限制 | 无 | Nginx limit_req 或 API 网关 |
+| PostgREST 端口 | 对外暴露 | 仅 Nginx 可达，不对外暴露 |
+
+h3. 性能优化
+
+* 物化视图定期刷新（{{pg_cron}} 或定时任务）
+* JSONB 字段建 GIN 索引
+* {{pg_stat_statements}} 监控慢查询
+* {{PGRST_DB_POOL}} 根据连接数调优（默认 10）
+* Nginx 启用 gzip 压缩和静态资源缓存
+
+h3. 适用 vs 不适用
+
+|| {color:green}适用场景{color} || {color:red}不适用场景{color} ||
+| 内部工具后端 API（CRUD 为主） | 复杂业务逻辑（审批流、状态机） |
+| 数据查询 / 报表 API | 需要调用外部服务的场景 |
+| 快速原型开发 | 已有成熟 Java 后端的核心系统 |
+| 管理后台 API | 高度定制化的接口逻辑 |
+
+{warning:title=重要提醒}
+PostgREST 不替代 Java，而是*补充*。简单 CRUD → PostgREST，复杂逻辑 → Java Spring Boot，连接同一个 PG。
+{warning}

@@ -1,0 +1,56 @@
+# ==============================================
+# Spring Boot 接入 PostgreSQL 配置模板
+# 从MySQL迁移到PG只需要改这几行
+# ==============================================
+
+spring:
+  datasource:
+    # ===== 改这两行 =====
+    url: jdbc:postgresql://localhost:5432/pilot_db
+    driver-class-name: org.postgresql.Driver
+    # ====================
+    username: app_user
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 5
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+
+  jpa:
+    # ===== JPA自动适配，改一行 =====
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+    hibernate:
+      ddl-auto: validate  # 生产环境用validate，不自动改表结构
+    show-sql: false
+
+# MyBatis配置（如果用MyBatis）
+mybatis:
+  mapper-locations: classpath:mapper/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+    # PG和MySQL的MyBatis配置完全一样，不用改
+
+# ==============================================
+# Maven依赖变更（pom.xml）:
+#
+# 删除:
+# <dependency>
+#     <groupId>com.mysql</groupId>
+#     <artifactId>mysql-connector-j</artifactId>
+# </dependency>
+#
+# 添加:
+# <dependency>
+#     <groupId>org.postgresql</groupId>
+#     <artifactId>postgresql</artifactId>
+# </dependency>
+# ==============================================
+
+# ==============================================
+# Gradle依赖变更（build.gradle）:
+#
+# 删除: implementation 'com.mysql:mysql-connector-j'
+# 添加: implementation 'org.postgresql:postgresql'
+# ==============================================

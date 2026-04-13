@@ -1,0 +1,489 @@
+h1. PG 赋能 Demo 部署指南：充电宝海外销售平台
+
+{info:title=阅读对象}
+开发 / 运维 / 想本地体验 Demo 的同事。
+按照本文档操作，10 分钟内可以在本地跑起完整的 Demo 环境。
+{info}
+
+{toc:minLevel=2|maxLevel=3}
+
+----
+
+h2. 一、环境要求
+
+|| 项目 || 要求 || 说明 ||
+| Docker | 20.10+ | 包含 Docker Compose V2（{{docker compose}} 命令） |
+| 内存 | 4GB+ 可用 | PG + PostgREST + Nginx + NocoDB + Swagger 共 5 个容器 |
+| 磁盘 | 2GB+ 可用 | Docker 镜像拉取 + 数据卷 |
+| 网络 | 可访问 Docker Hub | 首次启动需拉取镜像 |
+| Node.js | 18+ (可选) | 仅前端开发模式需要，纯 Docker 部署不需要 |
+
+h3. 端口占用检查
+
+以下端口必须空闲，启动前请确认：
+
+|| 端口 || 服务 || 用途 ||
+| 80 | Frontend (Nginx) | 前端页面 + API 反向代理 |
+| 3001 | PostgREST | REST API（映射容器内 3000） |
+| 5433 | PostgreSQL | 数据库（映射容器内 5432） |
+| 8080 | Swagger UI | API 文档可视化 |
+| 8090 | NocoDB | 零代码管理界面（映射容器内 8080） |
+
+{code:bash}
+# Windows — 检查端口占用
+netstat -ano | findstr ":80 :3001 :5433 :8080 :8090"
+
+# Linux / Mac
+ss -tlnp | grep -E ':(80|3001|5433|8080|8090)\s'
+{code}
+
+----
+
+h2. 二、一键部署（Docker Compose）
+
+h3. 2.1 拉取代码
+
+{code:bash}
+# 进入项目目录
+cd docs/pg-empowerment/phase1a-postgrest-demo
+{code}
+
+h3. 2.2 启动全部服务
+
+{code:bash}
+docker compose up -d --build
+{code}
+
+{tip:title=首次启动说明}
+* 首次启动需拉取 5 个 Docker 镜像，耗时取决于网速（约 1\-3 分钟）
+* {{--build}} 参数会构建前端 Nginx 镜像（Node 20 Alpine 多阶段构建）
+* 启动顺序：PostgreSQL → PostgREST → Frontend / Swagger / NocoDB
+* PostgREST 会等待 PG 健康检查通过后才启动
+{tip}
+
+h3. 2.3 查看启动状态
+
+{code:bash}
+# 查看所有容器状态
+docker compose ps
+
+# 期望输出：5 个容器全部 Up / healthy
+# NAME        IMAGE                           STATUS
+# postgres    pgvector/pgvector:pg16          Up (healthy)
+# postgrest   postgrest/postgrest:v12.2.3     Up
+# frontend    phase1a-postgrest-demo-frontend Up
+# swagger     swaggerapi/swagger-ui           Up
+# nocodb      nocodb/nocodb:0.301.1           Up
+{code}
+
+{warning:title=如果 PostgREST 启动失败}
+PostgREST 依赖 PG 完成初始化（建表、建角色）。如果 PG 首次初始化慢，PostgREST 可能先报错退出。解决方法：
+{code:bash}
+# 等 PG 初始化完成后重启 PostgREST
+docker compose restart postgrest
+{code}
+{warning}
+
+----
+
+h2. 三、服务架构
+
+{code:none}
+┌──────────┐       ┌─────────────────────────────────────┐
+│ 浏览器    │──80──▶│  Frontend (Nginx)                   │
+│          │       │  ├── /          → Vue 3 SPA          │
+│          │       │  └── /api/*     → proxy → PostgREST  │
+└──────────┘       └──────────────────┬──────────────────┘
+                                      │
+┌──────────┐                  ┌───────▼────────┐
+│ Swagger  │◀──8080──────────▶│  PostgREST     │◀──3001(外)
+│ UI       │   读取 OpenAPI   │  HTTP → SQL    │
+└──────────┘                  └───────┬────────┘
+                                      │
+┌──────────┐                  ┌───────▼────────┐
+│ NocoDB   │──8090──────────▶│  PostgreSQL 16  │◀──5433(外)
+│ 管理界面  │   直连 PG       │  pgvector       │
+└──────────┘                  │  pg_stat_stmts  │
+                              └─────────────────┘
+{code}
+
+|| 服务 || 镜像 || 外部端口 → 内部端口 || 作用 ||
+| postgres | pgvector/pgvector:pg16 | 5433 → 5432 | 数据库（含 pgvector / pg_trgm / pg_stat_statements） |
+| postgrest | postgrest/postgrest:v12.2.3 | 3001 → 3000 | 自动将表/视图转为 REST API |
+| frontend | 自建（Node 20 + Nginx Alpine） | 80 → 80 | Vue 3 前端 + Nginx 反向代理 |
+| swagger | swaggerapi/swagger-ui | 8080 → 8080 | PostgREST 的 OpenAPI 文档可视化 |
+| nocodb | nocodb/nocodb:0.301.1 | 8090 → 8080 | 零代码管理界面 |
+
+----
+
+h2. 四、验证部署
+
+h3. 4.1 验证数据库
+
+{code:bash}
+# 连接 PG 检查数据
+docker compose exec postgres psql -U pgadmin -d sales_demo -c "SELECT count(*) FROM orders;"
+# 期望输出：50
+
+docker compose exec postgres psql -U pgadmin -d sales_demo -c "SELECT count(*) FROM customers;"
+# 期望输出：20
+
+docker compose exec postgres psql -U pgadmin -d sales_demo -c "SELECT count(*) FROM products;"
+# 期望输出：15
+{code}
+
+h3. 4.2 验证 PostgREST API
+
+{code:bash}
+# 月度看板（物化视图）
+curl http://localhost:3001/monthly_dashboard
+# 期望：返回 JSON 数组，包含月度销售汇总
+
+# 订单详情（前 3 条）
+curl http://localhost:3001/order_details?limit=3
+# 期望：返回 3 条订单，含客户信息和明细行
+
+# 产品列表
+curl http://localhost:3001/products?select=sku,name,category,unit_price
+# 期望：返回 15 条产品信息
+
+# 筛选测试 — 已发货订单
+curl "http://localhost:3001/orders?status=eq.shipped&order=order_date.desc"
+
+# 分页测试 — 带总数
+curl -H "Prefer: count=exact" "http://localhost:3001/orders?limit=5&offset=0"
+# 查看响应头 Content-Range: 0-4/50
+{code}
+
+h3. 4.3 验证前端页面
+
+浏览器打开以下地址：
+
+|| 地址 || 说明 ||
+| [http://localhost|http://localhost] | 前端首页（自动跳转到数据看板） |
+| [http://localhost/dashboard|http://localhost/dashboard] | 数据看板 — 月度趋势、国家排名、订单状态 |
+| [http://localhost/orders|http://localhost/orders] | 订单管理 — 筛选、排序、分页 |
+| [http://localhost/products|http://localhost/products] | 产品查询 — 目录 + JSONB 规格 + Top 10 |
+| [http://localhost/about|http://localhost/about] | 关于 — 技术栈、对比表、PostgREST 原理 |
+
+h3. 4.4 验证 Swagger & NocoDB
+
+|| 地址 || 说明 ||
+| [http://localhost:8080|http://localhost:8080] | Swagger UI — 查看所有 API 端点定义 |
+| [http://localhost:8090|http://localhost:8090] | NocoDB — 首次打开需注册管理员账号 |
+
+----
+
+h2. 五、数据库初始化流程
+
+PG 容器首次启动时，自动按编号顺序执行 {{sql/}} 目录下的初始化脚本：
+
+|| 顺序 || 脚本 || 内容 ||
+| 1 | 01-schema.sql | 建表（customers / products / orders / order_items）+ 索引 + 触发器 |
+| 2 | 02-views.sql | 建 6 个分析视图 + 1 个物化视图 + 刷新函数 |
+| 3 | 03-seed-data.sql | 插入演示数据（20客户 + 15产品 + 50订单 + 100+明细） |
+| 4 | 04-permissions.sql | 创建角色（authenticator / web_anon / web_user）+ 授权 |
+
+h3. 核心表结构
+
+{code:sql}
+-- customers: 客户表
+customers (id SERIAL, name, country, channel, contact JSONB, created_at)
+
+-- products: 产品表（JSONB 存储差异化规格）
+products (id SERIAL, sku, name, category, specs JSONB, unit_price, status)
+
+-- orders: 订单表（JSONB 存储扩展信息）
+orders (id SERIAL, order_no, customer_id FK, order_date, status, total_amount, extra JSONB)
+
+-- order_items: 订单明细（生成列自动算小计）
+order_items (id SERIAL, order_id FK, product_id FK, quantity, unit_price, subtotal GENERATED)
+{code}
+
+h3. PostgREST 角色模型
+
+{code:none}
+authenticator（登录角色，PostgREST 进程使用）
+  ├── web_anon（匿名角色）→ SELECT 权限 → 只读 API
+  └── web_user（认证角色）→ CRUD 权限   → 读写 API（Demo 未使用 JWT）
+{code}
+
+----
+
+h2. 六、前端开发模式（可选）
+
+如果需要修改前端代码，可以用 Vite 开发服务器替代 Nginx 容器：
+
+h3. 6.1 前提
+
+* 后端服务已启动：PG + PostgREST（至少这两个）
+* 本地已安装 Node.js 18+
+
+{code:bash}
+# 仅启动后端服务（不启动 frontend 容器）
+docker compose up -d postgres postgrest swagger
+{code}
+
+h3. 6.2 启动 Vite 开发服务器
+
+{code:bash}
+cd frontend
+npm install
+npm run dev
+{code}
+
+浏览器打开 [http://localhost:5173|http://localhost:5173]
+
+h3. 6.3 Vite 代理配置
+
+Vite 开发服务器自动将 {{/api/*}} 请求代理到 PostgREST：
+
+{code:javascript}
+// vite.config.js 中的代理配置
+server: {
+  proxy: {
+    '/api': {
+      target: 'http://localhost:3000',   // PostgREST（Docker 映射 3001→3000）
+      changeOrigin: true,
+      rewrite: (path) => path.replace(/^\/api/, ''),  // 去掉 /api 前缀
+    },
+  },
+}
+{code}
+
+{note:title=端口注意}
+Vite 代理目标是 {{localhost:3000}}，但 Docker 默认映射的外部端口是 *3001*。
+如果需要 Vite 代理到 Docker 环境的 PostgREST，请改为 {{http://localhost:3001}}，或者直接用 {{docker compose up -d}} 启动全部服务走 Nginx。
+{note}
+
+----
+
+h2. 七、关键配置项
+
+h3. 7.1 PostgreSQL
+
+|| 环境变量 || 值 || 说明 ||
+| POSTGRES_DB | sales_demo | 数据库名 |
+| POSTGRES_USER | pgadmin | 超级用户 |
+| POSTGRES_PASSWORD | pg@tplink2026 | 超级用户密码 |
+
+PG 启动参数（docker-compose.yml 中 command）：
+{code:none}
+-c shared_preload_libraries=pg_stat_statements   # 慢查询统计
+-c max_connections=200                            # 最大连接数
+-c work_mem=16MB                                  # 排序/哈希内存
+-c shared_buffers=256MB                           # 共享缓冲区
+{code}
+
+h3. 7.2 PostgREST
+
+|| 环境变量 || 值 || 说明 ||
+| PGRST_DB_URI | postgres://authenticator:postgrest@2026@postgres:5432/sales_demo | PG 连接串 |
+| PGRST_DB_SCHEMAS | public | 暴露的 Schema |
+| PGRST_DB_ANON_ROLE | web_anon | 匿名角色（只读） |
+| PGRST_OPENAPI_SERVER_PROXY_URI | http://localhost:3000 | Swagger 文档中的 API 地址 |
+
+h3. 7.3 Nginx 反向代理
+
+前端 Nginx 配置（{{frontend/nginx.conf}}）：
+
+{code:nginx}
+server {
+    listen 80;
+
+    # API 请求 → 转发到 PostgREST
+    location /api/ {
+        proxy_pass http://postgrest:3000/;    # 去掉 /api 前缀
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    # 前端静态文件 + SPA 路由回退
+    location / {
+        root /usr/share/nginx/html;
+        try_files $uri $uri/ /index.html;     # Vue Router history 模式
+    }
+}
+{code}
+
+h3. 7.4 NocoDB
+
+|| 环境变量 || 值 || 说明 ||
+| NC_DB | pg://postgres:5432?u=pgadmin&p=pg@tplink2026&d=sales_demo | 连接同一个 PG |
+
+首次访问 {{http://localhost:8090}} 需注册管理员账号。
+
+----
+
+h2. 八、常用运维操作
+
+h3. 查看日志
+
+{code:bash}
+# 查看所有服务日志
+docker compose logs
+
+# 查看单个服务日志（最近 50 行 + 持续跟踪）
+docker compose logs -f --tail=50 postgres
+docker compose logs -f --tail=50 postgrest
+docker compose logs -f --tail=50 frontend
+{code}
+
+h3. 重启服务
+
+{code:bash}
+# 重启单个服务
+docker compose restart postgrest
+
+# 重启全部
+docker compose restart
+{code}
+
+h3. 刷新物化视图
+
+月度看板使用物化视图预计算，数据变更后需手动刷新：
+
+{code:bash}
+docker compose exec postgres psql -U pgadmin -d sales_demo \
+  -c "REFRESH MATERIALIZED VIEW CONCURRENTLY monthly_dashboard;"
+{code}
+
+h3. 进入 PG 命令行
+
+{code:bash}
+docker compose exec postgres psql -U pgadmin -d sales_demo
+{code}
+
+h3. 数据备份
+
+{code:bash}
+# 导出整个数据库
+docker compose exec postgres pg_dump -U pgadmin -Fc sales_demo > sales_demo_backup.dump
+
+# 恢复
+docker compose exec -T postgres pg_restore -U pgadmin -d sales_demo -c < sales_demo_backup.dump
+{code}
+
+h3. 重置数据
+
+{code:bash}
+# 停止并删除所有容器和数据卷（回到初始状态）
+docker compose down -v
+
+# 重新启动（PG 会重新执行初始化脚本）
+docker compose up -d --build
+{code}
+
+{warning:title=注意}
+{{docker compose down -v}} 会删除 PG 数据卷，所有数据将丢失。仅在需要完全重置时使用。
+{warning}
+
+----
+
+h2. 九、前端构建流程
+
+前端使用多阶段 Docker 构建：
+
+{code:none}
+阶段 1: node:20-alpine（构建阶段）
+  npm ci            → 安装依赖
+  npm run build     → Vite 构建 → /app/dist/
+
+阶段 2: nginx:alpine（运行阶段）
+  复制 dist/ → /usr/share/nginx/html/
+  复制 nginx.conf → Nginx 默认配置
+  暴露端口 80
+{code}
+
+最终镜像大小约 *30MB*（仅 Nginx + 静态文件），资源占用极低。
+
+----
+
+h2. 十、故障排查
+
+h3. PostgREST 启动后返回空数据
+
+*原因*：PostgREST 的 Schema Cache 在启动时构建，如果之后数据库结构有变化，缓存不会自动更新。
+
+{code:bash}
+# 通知 PostgREST 重新加载 Schema Cache
+docker compose kill -s SIGUSR1 postgrest
+{code}
+
+h3. 前端页面 API 请求 404
+
+*检查项*：
+# Nginx 容器是否正常运行：{{docker compose ps frontend}}
+# PostgREST 容器是否正常运行：{{docker compose ps postgrest}}
+# Nginx → PostgREST 网络连通：{{docker compose exec frontend wget -qO- http://postgrest:3000/products}}
+
+h3. NocoDB 看不到表
+
+*原因*：NocoDB 需要手动连接数据库。
+# 打开 {{http://localhost:8090}}
+# 创建项目 → 选择 "Connect to existing database"
+# 填写：Host={{postgres}}，Port={{5432}}，Database={{sales_demo}}，User={{pgadmin}}，Password={{pg@tplink2026}}
+
+h3. 端口冲突
+
+{code:bash}
+# 如果 80 端口被占用，修改 docker-compose.yml 中的端口映射
+# 例如改为 8888:80
+ports:
+  - "8888:80"
+
+# 然后重新启动
+docker compose up -d
+{code}
+
+h3. 镜像拉取超时
+
+{code:bash}
+# 使用国内镜像源（如果 Docker Hub 访问慢）
+# 在 Docker 设置中添加镜像源，或者：
+docker compose pull    # 先单独拉取镜像
+docker compose up -d   # 再启动
+{code}
+
+----
+
+h2. 十一、停止与清理
+
+{code:bash}
+# 停止所有容器（保留数据）
+docker compose stop
+
+# 停止并删除容器（保留数据卷）
+docker compose down
+
+# 停止并删除容器 + 数据卷（完全清理）
+docker compose down -v
+
+# 清理构建缓存
+docker compose down -v --rmi local
+{code}
+
+----
+
+h2. 快速参考卡片
+
+|| 操作 || 命令 ||
+| 启动全部服务 | {{docker compose up -d --build}} |
+| 查看状态 | {{docker compose ps}} |
+| 查看日志 | {{docker compose logs -f --tail=50}} |
+| 进入 PG | {{docker compose exec postgres psql -U pgadmin -d sales_demo}} |
+| 刷新物化视图 | {{docker compose exec postgres psql -U pgadmin -d sales_demo -c "REFRESH MATERIALIZED VIEW CONCURRENTLY monthly_dashboard;"}} |
+| 重启 PostgREST | {{docker compose restart postgrest}} |
+| 重载 Schema | {{docker compose kill -s SIGUSR1 postgrest}} |
+| 备份数据库 | {{docker compose exec postgres pg_dump -U pgadmin -Fc sales_demo > backup.dump}} |
+| 停止（保留数据） | {{docker compose stop}} |
+| 完全重置 | {{docker compose down -v && docker compose up -d --build}} |
+
+|| 地址 || 说明 ||
+| http://localhost | 前端页面（Nginx） |
+| http://localhost:5173 | 前端开发模式（Vite） |
+| http://localhost:3001 | PostgREST API |
+| http://localhost:8080 | Swagger UI |
+| http://localhost:8090 | NocoDB 管理界面 |
+| localhost:5433 | PG 数据库连接 |

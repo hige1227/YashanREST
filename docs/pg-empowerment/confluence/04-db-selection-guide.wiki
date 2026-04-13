@@ -1,0 +1,146 @@
+h1. 新项目数据库选型指南
+
+{info:title=TP-Link 内部技术规范（草案）}
+新项目数据库选型应综合考虑业务需求、技术复杂度、运维成本。
+优先选择公司已有运维能力的数据库。不允许未经评估直接引入新的数据库类型。
+{info}
+
+{toc:minLevel=2|maxLevel=3}
+
+h2. 选型决策树
+
+{code:none}
+新项目需求
+  │
+  ├── SAP / 工厂遗留系统对接 ────────→ 维持 Oracle（不改）
+  │
+  ├── 简单管理后台（纯 CRUD） ────────→ PG + NocoDB（不需要开发排期）
+  │
+  ├── 内部工具 / 查询平台 ────────────→ PG + PostgREST / Supabase（零/少后端代码）
+  │     ├── 不需要用户认证 → PostgREST
+  │     └── 需要认证 / 实时推送 → Supabase
+  │
+  ├── 标准业务系统（新建） ────────────→ PG + Java Spring Boot
+  │     ├── 简单 CRUD 为主 → PG + PostgREST（API 层）+ Java（复杂逻辑）
+  │     ├── 需要 JSONB / 全文搜索 / 向量搜索 → PG（MySQL 做不到）
+  │     └── 其他标准业务 → PG 或 MySQL（均可，PG 优先）
+  │
+  └── 已有 MySQL 的存量系统 ────────→ 维持 MySQL（不强制迁移）
+{code}
+
+h2. 各场景推荐方案
+
+h3. 场景 A：简单管理后台
+
+{panel:title=推荐方案：PG + NocoDB|borderColor=#27ae60}
+* *适用*：数据录入、查询、状态管理
+* *优势*：5 分钟部署，业务自助操作
+* *不需要开发排期*
+* *示例*：设备台账、工单管理、配置项维护
+{panel}
+
+h3. 场景 B：内部工具 / 数据平台
+
+{panel:title=推荐方案：PG + PostgREST + Vue 前端|borderColor=#0099cc}
+* *适用*：数据查询、报表、Dashboard
+* *优势*：后端零代码，只需要前端开发
+* 如需 Auth / Realtime → 升级到 Supabase
+* *示例*：销售分析平台、运营数据看板
+{panel}
+
+h3. 场景 C：标准业务系统（新建）
+
+{panel:title=推荐方案：PG + Java Spring Boot|borderColor=#0099cc}
+* *适用*：有复杂业务逻辑的正式系统
+* *架构*：Vue + Java + PG
+* Java 接入 PG 只需改 2 行配置：
+
+{code:yaml}
+# application.yml
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/your_db
+    driver-class-name: org.postgresql.Driver
+{code}
+
+* MyBatis SQL 99% 不用改
+* JPA / Hibernate 完全自动适配
+{panel}
+
+h3. 场景 D：标准业务系统（存量 MySQL）
+
+{panel:title=推荐方案：维持 MySQL|borderColor=#888888}
+* 不强制迁移，运行良好的系统不动
+* 新模块可考虑接 PG
+{panel}
+
+h3. 场景 E：SAP / 工厂系统
+
+{panel:title=推荐方案：维持 Oracle|borderColor=#888888}
+* SAP 生态依赖 Oracle / HANA，不改
+* 跨系统查询可通过 PG FDW（Foreign Data Wrapper）实现
+{panel}
+
+h2. PostgreSQL vs MySQL 选型对比
+
+|| 维度 || 选 PG || 选 MySQL ||
+| JSONB 灵活字段 | {status:colour=Green|title=需要 → PG} | 不需要 → 都行 |
+| 全文搜索 | {status:colour=Green|title=中文搜索 → PG} | 简单搜索 → 都行 |
+| 向量搜索 / AI | {status:colour=Green|title=需要 → PG (pgvector)} | {status:colour=Red|title=MySQL 不支持} |
+| PostgREST / Supabase | {status:colour=Green|title=需要 → PG} | 不需要 → 都行 |
+| 窗口函数 / CTE | {status:colour=Green|title=复杂分析 → PG 更强} | 简单查询 → 都行 |
+| 团队经验 | DBA 支持 PG | 开发熟悉 MySQL |
+| 运维工具生态 | PG 生态丰富 | MySQL 生态也丰富 |
+
+{tip:title=简单原则}
+新项目默认 PG，除非有明确理由用 MySQL。
+{tip}
+
+h2. 技术栈组合
+
+|| 组合 || 适用场景 || 复杂度 ||
+| PG + NocoDB | 简单管理后台 | {status:colour=Green|title=低} |
+| PG + PostgREST + Vue | 查询 / 展示平台 | {status:colour=Green|title=低-中} |
+| PG + Supabase + Vue | 需要 Auth / Realtime 的平台 | {status:colour=Yellow|title=中} |
+| PG + Java Spring Boot + Vue | 标准业务系统 | {status:colour=Red|title=中-高} |
+| PG + Java + PostgREST（部分 API） | 混合模式 | {status:colour=Yellow|title=中} |
+
+h2. 与现有技术栈的兼容性
+
+{code:none}
+PostgREST / NocoDB 不替代 Java，而是补充：
+
+Vue 前端
+  ├── 简单 CRUD → PostgREST API（零 Java）
+  └── 复杂逻辑 → Java Spring Boot（走传统路线）
+         └── 连接同一个 PG
+
+Java 接入 PG 的改动：
+  - application.yml 改 2 行（URL + Driver）
+  - MyBatis SQL 99% 不用改
+  - JPA / Hibernate 完全自动适配
+{code}
+
+h2. 运维保障
+
+* DBA 团队负责 PG 实例的部署、备份、监控、调优
+* 开发团队无 PG 运维负担
+* 已建立：
+** PG 生产部署检查清单 → [PG 生产环境运维手册]
+** 备份与恢复 SOP → [PG 生产环境运维手册]
+** 监控告警方案 → [PG 生产环境运维手册]
+** PostgREST / NocoDB 部署文档
+
+h2. 审批流程
+
+# 新项目立项时填写《数据库选型申请》
+# DBA 评估并给出建议
+# 技术委员会审批（核心系统）/ DBA 直接审批（内部工具）
+# DBA 负责部署和初始化
+
+{note:title=风险控制}
+* 仅用于*非核心*内部系统
+* PG + PostgREST 部署在*测试/内部环境*
+* 不动现有 MySQL / Oracle 生产系统
+* DBA 负责 PG 运维，开发团队无额外运维负担
+{note}

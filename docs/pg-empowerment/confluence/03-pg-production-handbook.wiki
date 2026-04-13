@@ -1,0 +1,421 @@
+h1. PostgreSQL 生产环境运维手册
+
+{info:title=适用范围}
+本手册适用于 PostgreSQL 16 试点项目的生产环境部署与运维。
+涵盖：部署检查清单、关键参数配置、备份恢复策略、监控告警方案。
+DBA 全权负责 PG 运维，开发团队无额外运维负担。
+{info}
+
+{toc:minLevel=2|maxLevel=3}
+
+----
+
+h2. 一、部署检查清单
+
+h3. 1.1 安装与基础配置
+
+|| 检查项 || 要求 || 状态 ||
+| PG 版本 | 16.x 最新稳定版 | (/) |
+| 操作系统 | CentOS 7/8 或 Rocky Linux 9 | (/) |
+| 数据目录 | 独立磁盘/分区，非系统盘 | (/) |
+| 文件系统 | ext4 或 xfs | (/) |
+| 时区 | timezone = 'Asia/Shanghai' | (/) |
+| 字符集 | UTF8，排序规则 zh_CN.UTF-8 或 C | (/) |
+
+h3. 1.2 内存与性能参数
+
+以 16GB 内存服务器为例：
+
+{code:ini}
+# postgresql.conf 关键参数
+
+# === 内存 ===
+shared_buffers = 4GB              # 总内存的 25%
+effective_cache_size = 12GB       # 总内存的 75%
+work_mem = 32MB                   # 排序/哈希操作
+maintenance_work_mem = 512MB      # VACUUM / CREATE INDEX
+wal_buffers = 64MB
+
+# === 连接 ===
+max_connections = 200             # 配合 PgBouncer 使用
+superuser_reserved_connections = 3
+
+# === WAL ===
+wal_level = replica               # 支持流复制和逻辑复制
+max_wal_size = 2GB
+min_wal_size = 512MB
+checkpoint_completion_target = 0.9
+archive_mode = on
+archive_command = 'cp %p /data/pg_archive/%f'
+
+# === 查询优化 ===
+random_page_cost = 1.1            # SSD 存储
+effective_io_concurrency = 200    # SSD 存储
+default_statistics_target = 100
+
+# === 日志 ===
+log_destination = 'csvlog'
+logging_collector = on
+log_directory = 'pg_log'
+log_filename = 'postgresql-%Y-%m-%d.log'
+log_rotation_age = 1d
+log_rotation_size = 100MB
+log_min_duration_statement = 1000  # 慢查询阈值 1 秒
+log_checkpoints = on
+log_connections = on
+log_disconnections = on
+log_lock_waits = on
+log_statement = 'ddl'
+
+# === 自动 VACUUM ===
+autovacuum = on
+autovacuum_max_workers = 3
+autovacuum_naptime = 30s
+autovacuum_vacuum_threshold = 50
+autovacuum_analyze_threshold = 50
+{code}
+
+h3. 1.3 安全配置
+
+|| 检查项 || 要求 ||
+| pg_hba.conf | 限制访问来源 IP |
+| postgres 用户 | 禁用远程登录 |
+| 应用用户 | 独立用户，最小权限原则 |
+| SSL | ssl = on |
+| 密码加密 | scram-sha-256 |
+
+{code:none}
+# pg_hba.conf 示例
+# TYPE  DATABASE  USER        ADDRESS          METHOD
+local   all       postgres                     peer
+host    all       app_user    10.0.0.0/8       scram-sha-256
+host    all       all         127.0.0.1/32     scram-sha-256
+host    all       all         0.0.0.0/0        reject
+{code}
+
+h3. 1.4 连接池 (PgBouncer)
+
+|| 检查项 || 要求 ||
+| 部署 PgBouncer | 已安装 |
+| 模式 | transaction（推荐） |
+| 最大连接数 | 合理设置 |
+
+{code:ini}
+# pgbouncer.ini
+[databases]
+pilot_db = host=127.0.0.1 port=5432 dbname=pilot_db
+
+[pgbouncer]
+listen_addr = 0.0.0.0
+listen_port = 6432
+pool_mode = transaction
+max_client_conn = 500
+default_pool_size = 20
+{code}
+
+h3. 1.5 上线前最终检查
+
+* (/) 所有表都有主键
+* (/) 外键字段都有索引
+* (/) 查询计划检查（EXPLAIN ANALYZE）
+* (/) 应用连接字符串正确
+* (/) 权限最小化确认
+* (/) 备份脚本已部署并测试
+* (/) 监控告警已配置
+* (/) 回滚方案准备就绪
+
+----
+
+h2. 二、备份恢复策略
+
+h3. 三层备份架构
+
+{panel:title=备份层次|borderColor=#0099cc}
+* *层次 1*：pg_dump 每日逻辑备份 → 快速恢复单个数据库/表
+* *层次 2*：pg_basebackup 每周全量 → 灾难恢复
+* *层次 3*：WAL 归档持续运行 → 时间点恢复（PITR），配合层次 2 使用
+{panel}
+
+h3. 2.1 每日逻辑备份 (pg_dump)
+
+保留策略：*7 天*
+
+{code:bash}
+#!/bin/bash
+# /opt/scripts/pg_backup_daily.sh
+# crontab: 0 2 * * * /opt/scripts/pg_backup_daily.sh
+
+set -euo pipefail
+
+BACKUP_DIR="/data/backups/daily"
+DB_LIST="pilot_db sales_demo"
+PGUSER="pgadmin"
+DATE=$(date +%Y%m%d_%H%M)
+RETAIN_DAYS=7
+
+mkdir -p $BACKUP_DIR
+
+for DB in $DB_LIST; do
+    OUTFILE="$BACKUP_DIR/${DB}_${DATE}.dump"
+    echo "[$(date)] Backing up $DB..."
+    pg_dump -U $PGUSER -Fc -Z5 $DB > $OUTFILE
+    echo "[$(date)] Done: $(du -h $OUTFILE | cut -f1)"
+done
+
+# 清理过期备份
+find $BACKUP_DIR -name "*.dump" -mtime +$RETAIN_DAYS -delete
+echo "[$(date)] Cleanup done."
+{code}
+
+*恢复方法：*
+
+{code:bash}
+# 恢复整个数据库
+pg_restore -U pgadmin -d pilot_db -c pilot_db_20260401_0200.dump
+
+# 只恢复某张表
+pg_restore -U pgadmin -d pilot_db -t orders pilot_db_20260401_0200.dump
+
+# 导出为纯 SQL（用于检查或迁移）
+pg_restore -f output.sql pilot_db_20260401_0200.dump
+{code}
+
+h3. 2.2 每周全量物理备份 (pg_basebackup)
+
+保留策略：*4 周*
+
+{code:bash}
+#!/bin/bash
+# /opt/scripts/pg_basebackup_weekly.sh
+# crontab: 0 3 * * 0 /opt/scripts/pg_basebackup_weekly.sh
+
+set -euo pipefail
+
+BACKUP_DIR="/data/backups/basebackup"
+DATE=$(date +%Y%m%d)
+RETAIN_WEEKS=4
+
+mkdir -p $BACKUP_DIR/$DATE
+
+echo "[$(date)] Starting base backup..."
+pg_basebackup \
+    -U repl_user \
+    -D $BACKUP_DIR/$DATE \
+    -Ft -z \
+    -P \
+    --checkpoint=fast \
+    --wal-method=stream
+
+echo "[$(date)] Base backup done: $(du -sh $BACKUP_DIR/$DATE | cut -f1)"
+
+# 清理 4 周前的备份
+find $BACKUP_DIR -maxdepth 1 -type d -mtime +$((RETAIN_WEEKS * 7)) -exec rm -rf {} +
+{code}
+
+h3. 2.3 WAL 归档（持续）
+
+{code:ini}
+# postgresql.conf
+wal_level = replica
+archive_mode = on
+archive_command = 'test ! -f /data/pg_archive/%f && cp %p /data/pg_archive/%f'
+archive_timeout = 300   # 最多 5 分钟归档一次
+{code}
+
+h3. 2.4 时间点恢复 (PITR)
+
+当需要恢复到某个具体时间点（如误删数据后）：
+
+{code:bash}
+# 1. 停止 PG
+pg_ctl stop -D /var/lib/postgresql/16/main
+
+# 2. 移走当前数据目录
+mv /var/lib/postgresql/16/main /var/lib/postgresql/16/main.bak
+
+# 3. 恢复最近的 base backup
+tar xzf /data/backups/basebackup/20260401/base.tar.gz -C /var/lib/postgresql/16/main
+
+# 4. 配置恢复参数
+cat > /var/lib/postgresql/16/main/postgresql.auto.conf << EOF
+restore_command = 'cp /data/pg_archive/%f %p'
+recovery_target_time = '2026-04-01 14:30:00+08'
+recovery_target_action = 'promote'
+EOF
+
+# 5. 创建恢复信号文件
+touch /var/lib/postgresql/16/main/recovery.signal
+
+# 6. 启动 PG（自动进入恢复模式）
+pg_ctl start -D /var/lib/postgresql/16/main
+
+# 7. 验证数据正确后，删除恢复配置
+{code}
+
+h3. 2.5 每月恢复演练
+
+{code:bash}
+# 在测试环境恢复并验证
+createdb -U pgadmin pilot_db_test
+pg_restore -U pgadmin -d pilot_db_test latest_backup.dump
+
+# 验证数据完整性
+psql -U pgadmin -d pilot_db_test -c "SELECT count(*) FROM orders;"
+psql -U pgadmin -d pilot_db_test -c "SELECT count(*) FROM customers;"
+
+# 清理
+dropdb -U pgadmin pilot_db_test
+{code}
+
+----
+
+h2. 三、监控方案
+
+h3. 监控指标概览
+
+|| 指标 || 告警条件 || 采集方式 ||
+| 连接数 | > max_connections × 80% | pg_stat_activity |
+| 慢查询 | mean_exec_time > 1s | pg_stat_statements |
+| 锁等待 | 存在等待 > 30s | pg_locks + pg_stat_activity |
+| 表膨胀 | 死元组比例 > 20% | pg_stat_user_tables |
+| 长事务 | idle in transaction > 30min | pg_stat_activity |
+| 磁盘空间 | 备份目录 < 20% | OS 层监控 |
+| 复制延迟 | replay_lag > 10MB | pg_stat_replication |
+
+h3. 3.1 连接数监控
+
+{code:sql}
+-- 当前连接按状态分布
+SELECT state, count(*)
+FROM pg_stat_activity
+WHERE backend_type = 'client backend'
+GROUP BY state;
+
+-- 连接使用率
+SELECT count(*) AS current_conn,
+       current_setting('max_connections')::int AS max_conn,
+       ROUND(count(*)::numeric / current_setting('max_connections')::int * 100) AS usage_pct
+FROM pg_stat_activity;
+{code}
+
+h3. 3.2 慢查询 (pg_stat_statements)
+
+{code:sql}
+-- Top 10 平均耗时最长
+SELECT LEFT(query, 100) AS query_preview,
+       calls,
+       ROUND(mean_exec_time::numeric, 2) AS avg_ms,
+       ROUND(total_exec_time::numeric / 1000, 2) AS total_sec,
+       rows
+FROM pg_stat_statements
+ORDER BY mean_exec_time DESC LIMIT 10;
+
+-- Top 10 总耗时最多（影响面最大）
+SELECT LEFT(query, 100) AS query_preview,
+       calls,
+       ROUND(total_exec_time::numeric / 1000, 2) AS total_sec,
+       ROUND(mean_exec_time::numeric, 2) AS avg_ms
+FROM pg_stat_statements
+ORDER BY total_exec_time DESC LIMIT 10;
+{code}
+
+h3. 3.3 锁等待监控
+
+{code:sql}
+SELECT
+    blocked.pid AS blocked_pid,
+    blocked.usename AS blocked_user,
+    LEFT(blocked.query, 80) AS blocked_query,
+    blocking.pid AS blocking_pid,
+    blocking.usename AS blocking_user,
+    LEFT(blocking.query, 80) AS blocking_query,
+    NOW() - blocked.query_start AS wait_duration
+FROM pg_stat_activity blocked
+JOIN pg_locks bl ON bl.pid = blocked.pid
+JOIN pg_locks kl ON kl.locktype = bl.locktype
+    AND kl.database IS NOT DISTINCT FROM bl.database
+    AND kl.relation IS NOT DISTINCT FROM bl.relation
+    AND kl.pid != bl.pid AND kl.granted
+JOIN pg_stat_activity blocking ON blocking.pid = kl.pid
+WHERE NOT bl.granted;
+{code}
+
+h3. 3.4 表膨胀监控
+
+{code:sql}
+SELECT schemaname || '.' || relname AS table_name,
+       n_live_tup, n_dead_tup,
+       ROUND(n_dead_tup::numeric / NULLIF(n_live_tup + n_dead_tup, 0) * 100, 1) AS dead_pct,
+       last_vacuum, last_autovacuum
+FROM pg_stat_user_tables
+WHERE n_dead_tup > 1000
+ORDER BY n_dead_tup DESC LIMIT 20;
+{code}
+
+h3. 3.5 数据库/表大小
+
+{code:sql}
+-- 各数据库大小
+SELECT datname, pg_size_pretty(pg_database_size(datname)) AS size
+FROM pg_database WHERE datistemplate = false
+ORDER BY pg_database_size(datname) DESC;
+
+-- 各表大小（含索引）
+SELECT schemaname || '.' || relname AS table_name,
+       pg_size_pretty(pg_total_relation_size(relid)) AS total_size,
+       pg_size_pretty(pg_relation_size(relid)) AS table_size,
+       pg_size_pretty(pg_indexes_size(relid)) AS index_size
+FROM pg_stat_user_tables
+ORDER BY pg_total_relation_size(relid) DESC LIMIT 20;
+{code}
+
+h3. 3.6 自动巡检脚本
+
+{code:bash}
+#!/bin/bash
+# /opt/scripts/pg_health_check.sh
+# crontab: */5 * * * * /opt/scripts/pg_health_check.sh
+
+DB="pilot_db"
+USER="pgadmin"
+ALERT_CONN_PCT=80
+
+# 连接数检查
+CONN_PCT=$(psql -U $USER -d $DB -t -c "
+SELECT ROUND(count(*)::numeric / current_setting('max_connections')::int * 100)
+FROM pg_stat_activity;" | tr -d ' ')
+
+if [ "$CONN_PCT" -gt "$ALERT_CONN_PCT" ]; then
+    echo "[ALERT] Connection usage: ${CONN_PCT}%" | mail -s "PG连接数告警" dba@tp-link.com
+fi
+
+# 长事务检查（> 30 分钟）
+LONG_TX=$(psql -U $USER -d $DB -t -c "
+SELECT count(*) FROM pg_stat_activity
+WHERE state = 'idle in transaction'
+AND NOW() - xact_start > interval '30 minutes';" | tr -d ' ')
+
+if [ "$LONG_TX" -gt "0" ]; then
+    echo "[ALERT] $LONG_TX long transactions" | mail -s "PG长事务告警" dba@tp-link.com
+fi
+
+echo "[$(date)] Health check: conn=${CONN_PCT}%, long_tx=$LONG_TX"
+{code}
+
+h3. 3.7 Grafana 接入（可选）
+
+如果公司有 Prometheus + Grafana：
+
+# 使用 {{postgres_exporter}} 采集 PG 指标
+# 导入社区 Dashboard ID: *9628*（PostgreSQL Database）
+# 自定义面板添加 pg_stat_statements 慢查询 Top N
+
+----
+
+h2. 四、备份监控告警
+
+|| 告警项 || 条件 || 通知方式 ||
+| 备份脚本失败 | 脚本返回非零 | 邮件 / 企业微信 |
+| WAL 归档延迟 | > 10 分钟 | 邮件 / 企业微信 |
+| 备份大小异常 | 比上次小 50% 以上 | 邮件 / 企业微信 |
+| 磁盘空间不足 | 备份目录 < 20% | 邮件 / 企业微信 |

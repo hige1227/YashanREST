@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>YashanRest Design Directions Preview</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono&display=swap');
+        body { font-family: 'Inter', sans-serif; background-color: #020617; color: #f8fafc; }
+        .mono { font-family: 'JetBrains Mono', monospace; }
+        .direction-card { transition: all 0.3s ease; border: 1px solid #1e293b; }
+        .direction-card:hover { border-color: #06b6d4; transform: translateY(-4px); }
+        .accent-cyan { color: #06b6d4; }
+        .bg-cyan { background-color: #06b6d4; }
+    </style>
+</head>
+<body class="p-8">
+    <header class="mb-12 border-b border-slate-800 pb-6">
+        <h1 class="text-3xl font-bold mb-2">YashanRest <span class="accent-cyan">Design Directions</span></h1>
+        <p class="text-slate-400">Exploring visual and structural approaches for the "Zero-Code" engine.</p>
+    </header>
+
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-8">
+        <!-- Direction A -->
+        <div class="direction-card bg-slate-900/50 p-6 rounded-xl">
+            <div class="flex justify-between items-start mb-4">
+                <h2 class="text-xl font-semibold">A: Hardcore Kernel</h2>
+                <span class="text-xs bg-slate-800 px-2 py-1 rounded text-slate-400 uppercase tracking-widest">Density High</span>
+            </div>
+            <p class="text-sm text-slate-400 mb-6">Focuses on raw SQL transparency and high-density technical data. The UI is a direct extension of the YashanDB kernel.</p>
+            <div class="bg-black rounded border border-slate-800 p-3 mb-4 h-40 overflow-hidden">
+                <div class="flex gap-2 mb-2">
+                    <div class="w-2 h-2 rounded-full bg-red-500"></div>
+                    <div class="w-2 h-2 rounded-full bg-yellow-500"></div>
+                    <div class="w-2 h-2 rounded-full bg-green-500"></div>
+                </div>
+                <pre class="mono text-xs text-cyan-400 leading-relaxed">
+SELECT * FROM v_sales_analysis
+WHERE tenant_id = 'EU'
+AND embedding <=> '[0.1, 0.2...]'
+ORDER BY similarity DESC
+LIMIT 5;</pre>
+                <div class="mt-4 border-t border-slate-800 pt-2 text-[10px] text-slate-500">
+                    Plan ID: 1042 | Execution: 8ms
+                </div>
+            </div>
+            <ul class="text-xs space-y-2 text-slate-300">
+                <li>• Monospaced interface as primary</li>
+                <li>• 70% workspace for SQL/Data</li>
+                <li>• Slate and Jet-Black theme</li>
+            </ul>
+        </div>
+
+        <!-- Direction B -->
+        <div class="direction-card bg-slate-900/50 p-6 rounded-xl">
+            <div class="flex justify-between items-start mb-4">
+                <h2 class="text-xl font-semibold">B: Velocity Dashboard</h2>
+                <span class="text-xs bg-cyan/20 px-2 py-1 rounded accent-cyan uppercase tracking-widest">Productivity</span>
+            </div>
+            <p class="text-sm text-slate-400 mb-6">Optimized for rapid feature delivery. Emphasizes "Zero-Code" ease and visual feedback for AI components.</p>
+            <div class="grid grid-cols-2 gap-2 mb-4 h-40">
+                <div class="bg-slate-800 rounded p-2 flex flex-col items-center justify-center">
+                    <div class="w-8 h-8 rounded bg-cyan/20 flex items-center justify-center mb-1">
+                        <svg class="w-4 h-4 accent-cyan" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+                    </div>
+                    <span class="text-[10px]">Auto-Sync</span>
+                </div>
+                <div class="bg-slate-800 rounded p-2 flex flex-col items-center justify-center">
+                    <div class="w-8 h-8 rounded bg-emerald-500/20 flex items-center justify-center mb-1">
+                        <svg class="w-4 h-4 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                    </div>
+                    <span class="text-[10px]">Secure Role</span>
+                </div>
+                <div class="bg-slate-800 rounded p-2 col-span-2 flex items-center gap-3">
+                    <div class="w-10 h-10 rounded bg-slate-700"></div>
+                    <div class="flex-1">
+                        <div class="h-2 w-16 bg-slate-600 rounded mb-1"></div>
+                        <div class="h-1.5 w-full bg-slate-700 rounded"></div>
+                    </div>
+                </div>
+            </div>
+            <ul class="text-xs space-y-2 text-slate-300">
+                <li>• Card-based API navigation</li>
+                <li>• Visual Similarity Result Set</li>
+                <li>• Bright accent-driven interface</li>
+            </ul>
+        </div>
+
+        <!-- Direction C -->
+        <div class="direction-card bg-slate-900/50 p-6 rounded-xl">
+            <div class="flex justify-between items-start mb-4">
+                <h2 class="text-xl font-semibold">C: Smart Mirror</h2>
+                <span class="text-xs bg-slate-800 px-2 py-1 rounded text-slate-400 uppercase tracking-widest">Alignment</span>
+            </div>
+            <p class="text-sm text-slate-400 mb-6">Focuses on the symmetry between DB Schema and REST API. Everything is a linked pair.</p>
+            <div class="flex gap-1 mb-4 h-40">
+                <div class="w-1/2 bg-slate-800/50 rounded-l p-2 border-r border-slate-700">
+                    <div class="text-[8px] text-slate-500 mb-1">YASHANDB DDL</div>
+                    <div class="h-2 w-12 bg-slate-600 rounded mb-2"></div>
+                    <div class="h-1 w-full bg-slate-700 rounded mb-1"></div>
+                    <div class="h-1 w-full bg-slate-700 rounded mb-1"></div>
+                    <div class="h-1 w-3/4 bg-slate-700 rounded"></div>
+                </div>
+                <div class="w-1/2 bg-slate-800/50 rounded-r p-2">
+                    <div class="text-[8px] text-slate-500 mb-1">REST CONTRACT</div>
+                    <div class="h-2 w-12 bg-cyan/40 rounded mb-2"></div>
+                    <div class="h-1 w-full bg-cyan/20 rounded mb-1"></div>
+                    <div class="h-1 w-full bg-cyan/20 rounded mb-1"></div>
+                    <div class="h-1 w-3/4 bg-cyan/20 rounded"></div>
+                </div>
+            </div>
+            <ul class="text-xs space-y-2 text-slate-300">
+                <li>• 50/50 Split Screen view</li>
+                <li>• Bi-directional highlighting</li>
+                <li>• Logic-trace visualization</li>
+            </ul>
+        </div>
+    </div>
+
+    <footer class="mt-16 pt-8 border-t border-slate-800 flex justify-between items-center text-slate-500 text-sm">
+        <div>Ready to choose? Respond with [A, B, or C]</div>
+        <div class="mono text-xs">YashanRest v1.0 | Planning Artifact</div>
+    </footer>
+</body>
+</html>

@@ -1,0 +1,50 @@
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+yashanrest
+
+# Test binary
+*.test
+
+# Output
+*.out
+
+# Go workspace
+go.work
+
+# Environment
+.env
+.env.local
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# AI tool configs (local only)
+.agent/
+.agents/
+.claude/
+.gemini/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Docker data
+.docker/
+
+# YashanDB image
+docs/*.tar.gz
+docs/*.tar
+
+# Keys
+keys/
+
+# Build output
+dist/
+bin/

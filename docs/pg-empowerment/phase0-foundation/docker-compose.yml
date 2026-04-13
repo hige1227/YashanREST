@@ -1,0 +1,37 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: pg16-dev
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: pgadmin
+      POSTGRES_PASSWORD: pg@tplink2026
+      POSTGRES_DB: devdb
+      TZ: Asia/Shanghai
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./init-extensions.sql:/docker-entrypoint-initdb.d/01-extensions.sql
+    command: >
+      postgres
+        -c shared_preload_libraries='pg_stat_statements'
+        -c pg_stat_statements.track=all
+        -c log_min_duration_statement=1000
+        -c log_statement=ddl
+        -c max_connections=200
+        -c work_mem=16MB
+        -c maintenance_work_mem=256MB
+        -c effective_cache_size=1GB
+    shm_size: '256m'
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pgadmin -d devdb"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pg_data:
+    driver: local

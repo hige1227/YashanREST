@@ -1,0 +1,173 @@
+h1. NocoDB 快速上手指南
+
+{info:title=什么是 NocoDB}
+NocoDB 是一个开源的零代码数据库管理界面。连接 PostgreSQL 后，*5 分钟自动生成管理界面*，类似 Airtable / Excel。
+业务人员无需培训即可使用。GitHub 50k+ Star，Docker 单容器部署。
+{info}
+
+{toc:minLevel=2|maxLevel=3}
+
+h2. 适用场景
+
+|| {color:green}适用{color} || {color:red}不适用{color} ||
+| 简单的数据管理后台（增删改查） | 面向外部客户的产品界面 |
+| 业务方自助查数据、改状态 | 复杂的多步骤操作流程 |
+| 快速搭建内部管理工具 | 需要高度定制化 UI 的场景 |
+| 数据录入、状态管理 | 高并发公网服务 |
+
+h2. 部署方式
+
+h3. Docker Compose 一键部署
+
+{code:yaml}
+version: '3.8'
+services:
+  nocodb:
+    image: nocodb/nocodb:latest
+    environment:
+      NC_DB: "pg://postgres:5432?u=nocodb_user&p=your-password&d=your_db"
+    ports:
+      - "8090:8080"
+    volumes:
+      - nocodb_data:/usr/app/data
+
+volumes:
+  nocodb_data:
+{code}
+
+{code:bash}
+# 启动
+docker compose up -d
+
+# 浏览器打开
+# http://localhost:8090
+{code}
+
+{tip:title=关键点}
+NocoDB 连接的是*同一个 PostgreSQL*，与 PostgREST / Java 应用共享数据。不需要单独的数据库。
+{tip}
+
+h3. 连接已有 PG 数据库
+
+# 启动 NocoDB 后，浏览器打开管理界面
+# 注册管理员账号
+# 点击 "New Project" → "Connect to existing database"
+# 填写 PG 连接信息：
+#* Host: {{postgres}} (Docker 网络) 或 IP 地址
+#* Port: {{5432}}
+#* Database: 你的数据库名
+#* User / Password: PG 用户凭据
+# 点击连接，NocoDB 自动读取所有表结构并生成界面
+
+h2. 视图类型
+
+连接 PG 后，NocoDB 自动为每张表生成管理界面，支持多种视图：
+
+|| 视图 || 说明 || 适用场景 ||
+| *表格视图* | 类似 Excel，支持筛选/排序/分组/隐藏列 | 日常数据浏览和编辑 |
+| *看板视图* | 按某字段分组显示卡片，可拖拽 | 按订单状态管理（待处理→已发货→已送达） |
+| *日历视图* | 按日期字段显示日历 | 排期管理、发货日程 |
+| *画廊视图* | 卡片式展示，突出图片/关键字段 | 产品目录浏览 |
+| *表单视图* | 生成数据录入表单，可分享链接 | 业务方自助提交新订单/需求 |
+
+h2. 实战示例：销售订单管理
+
+以 Demo 的销售平台为例，连接 PG 后自动获得：
+
+h3. 表格视图 — 订单管理
+
+* 所有订单一目了然，支持：
+** 按状态筛选：待处理 / 已确认 / 已发货 / 已送达
+** 按国家分组
+** 按金额排序
+** 隐藏不需要的列
+** 直接编辑单元格
+
+h3. 看板视图 — 状态流转
+
+* 按 status 字段分组显示看板
+* 拖拽订单卡片即可改变状态
+* 业务方直观地管理订单流程
+
+h3. 表单视图 — 新增订单
+
+* 生成"新增订单"表单链接
+* 发给业务方，直接在浏览器填写提交
+* 数据自动写入 PG 同一张表
+* 不需要开发任何界面
+
+h3. 共享视图 — 给领导看数据
+
+* 生成只读链接
+* 领导/相关方打开即可查看数据
+* 不需要给他们 NocoDB 账号
+
+h2. 权限管理
+
+NocoDB 内置用户管理和角色权限：
+
+|| 角色 || 权限 ||
+| *Owner* | 完全控制（创建/删除表、管理用户） |
+| *Creator* | 创建视图、编辑数据 |
+| *Editor* | 编辑数据、使用视图 |
+| *Commenter* | 查看数据、添加评论 |
+| *Viewer* | 只读 |
+
+可以按项目/表/视图分别控制权限。
+
+h2. 成本对比
+
+以"销售订单管理后台"为例：
+
+|| || 传统方式（Java 全套） || NocoDB ||
+| 后端开发 | 2-3 人周 | {status:colour=Green|title=0（自动生成）} |
+| 前端开发 | 1-2 人周 | {status:colour=Green|title=0（NocoDB 自带）} |
+| 测试 | 1 人周 | 简单验证即可 |
+| *总计* | *4-6 人周* | {status:colour=Green|title=1-2 天（DBA 建表 + 部署）} |
+
+{note}
+如果需要自定义前端（如数据看板、图表分析），前端仍需要开发。
+此时可以组合使用：NocoDB 做数据管理 + PostgREST API + Vue 做自定义展示页面。
+{note}
+
+h2. 与 PostgREST 的关系
+
+{code:none}
+同一个 PostgreSQL 数据库
+  │
+  ├── NocoDB      → 零代码管理界面（业务方自助操作）
+  ├── PostgREST   → 自动 REST API（前端开发对接）
+  └── Java App    → 复杂业务逻辑（传统开发方式）
+
+三者连接同一个 PG，数据实时共享，不冲突。
+{code}
+
+|| 工具 || 面向谁 || 做什么 ||
+| NocoDB | 业务方 / 运营 | 数据录入、状态管理、简单查询 |
+| PostgREST | 前端开发 | 自动生成 API，前端直接调用 |
+| Java | 后端开发 | 处理复杂业务逻辑（审批流、外部接口等） |
+
+h2. 注意事项
+
+{warning:title=使用建议}
+* NocoDB 适合*内部使用*，不建议直接面向外部客户
+* 数据量较大时（百万级以上），筛选/排序性能取决于 PG 索引，需 DBA 配合优化
+* NocoDB 对表的修改（加列、改类型）会直接作用于 PG，注意权限控制
+* 建议为 NocoDB 创建*独立的 PG 用户*，限制可操作的表范围
+{warning}
+
+h2. 常见问题
+
+h3. Q: NocoDB 会影响 PostgREST 或 Java 应用吗？
+
+A: 不会。NocoDB 只是 PG 的另一个客户端，和其他应用共享同一个数据库。数据修改是实时的，所有客户端都能看到最新数据。
+
+h3. Q: 业务方不小心删了数据怎么办？
+
+A: 两个防护措施：
+# NocoDB 内置角色权限，可以设置 Viewer（只读）或限制可编辑字段
+# PG 层面有每日备份，最坏情况可以从备份恢复
+
+h3. Q: 能用 NocoDB 做审批流吗？
+
+A: NocoDB 本身不支持审批流。如果需要审批流，建议用传统 Java 开发方式，或者评估 NocoDB 的 Webhook 功能配合外部流程引擎。

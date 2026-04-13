@@ -1,0 +1,161 @@
+h1. PG 赋能开发 Demo：充电宝海外销售平台
+
+{info:title=项目定位}
+DBA 通过 PostgreSQL 生态工具，帮业务团队省掉整个后端开发层。
+传统开发同样的销售平台，后端至少需要 2000+ 行 Java 代码。本 Demo 使用 PG + PostgREST，*后端 Java 代码为 0 行*。
+{info}
+
+{toc:minLevel=2|maxLevel=3}
+
+h2. 架构总览
+
+{code:none}
+┌─────────────────┐     ┌──────────────────┐     ┌──────────────────┐
+│   Vue 3 前端     │────▶│   Nginx / Vite   │────▶│  PostgREST v12   │
+│   Element Plus   │     │   反向代理        │     │  HTTP → SQL      │
+│   ECharts        │     │   /api → :3000    │     │  自动生成 REST   │
+└─────────────────┘     └──────────────────┘     └────────┬─────────┘
+                                                          │
+                        ┌──────────────────┐     ┌────────▼─────────┐
+                        │   Swagger UI     │     │  PostgreSQL 16   │
+                        │   API 文档可视化  │     │  + pgvector      │
+                        └──────────────────┘     │  + pg_trgm       │
+                                                 └──────────────────┘
+{code}
+
+|| 服务 || 镜像 || 端口 || 作用 ||
+| PostgreSQL | pgvector/pgvector:pg16 | 5433:5432 | 数据库 |
+| PostgREST | postgrest/postgrest:v12.2.3 | 3001:3000 | 自动 REST API |
+| Frontend | Node build + Nginx | 80:80 | 前端 + 反向代理 |
+| Swagger UI | swaggerapi/swagger-ui | 8080:8080 | API 文档可视化 |
+
+h2. 快速启动
+
+{code:bash}
+# 一键启动全部 5 个服务（PG + PostgREST + 前端 + Swagger + NocoDB）
+cd docs/pg-empowerment/phase1a-postgrest-demo
+docker compose up -d --build
+
+# 验证 API
+curl http://localhost:3001/monthly_dashboard
+curl http://localhost:3001/order_details?limit=3
+{code}
+
+启动完成后浏览器打开：
+
+|| 地址 || 说明 ||
+| [http://localhost|http://localhost] | 前端页面（Nginx 容器，端口 80） |
+| [http://localhost:8080|http://localhost:8080] | Swagger UI — API 文档 |
+| [http://localhost:8090|http://localhost:8090] | NocoDB — 零代码管理界面 |
+
+h2. 核心对比：传统后端 vs PG + PostgREST
+
+|| 能力项 || 传统 Spring Boot || PG + PostgREST ||
+| 看板 API | Controller + Service + SQL + DTO | {status:colour=Green|title=1 个 SQL 视图} |
+| 订单 CRUD | 4 个 Controller 方法 + DTO + 分页 | {status:colour=Green|title=自动生成} |
+| 筛选 / 排序 / 分页 | 手写 QueryWrapper / MyBatis XML | {status:colour=Green|title=URL 参数开箱即用} |
+| 产品规格差异 | EAV 表或加可空字段 | {status:colour=Green|title=JSONB 无需改表} |
+| 后端代码量 | ~2000+ 行 Java | {status:colour=Red|title=0 行} |
+| 部署方式 | JDK + Maven + Tomcat + ... | {status:colour=Green|title=docker compose up -d} |
+
+h2. 核心数字
+
+|| 指标 || 数值 ||
+| 后端 Java 代码 | *0 行* |
+| Controller 方法 | *0 个* |
+| API 端点（自动生成） | *11 个* |
+| SQL 分析视图 | *6 个* |
+| 国际化语言 | *3 种*（中文 / 英文 / 葡萄牙语） |
+| 部署命令 | *docker compose up -d* |
+
+h2. 演示数据
+
+|| 数据 || 数量 ||
+| 海外客户 | 20（覆盖 10 个国家） |
+| 充电宝产品 | 15（9 个品类） |
+| 订单 | 50 |
+| 订单明细 | 100+ |
+| 时间跨度 | 2025-10 ~ 2026-03 |
+
+h2. 页面功能
+
+* *数据看板* — 月度销售趋势图、订单状态饼图、国家排名柱状图（ECharts 可视化）
+* *订单管理* — 实时筛选（状态/国家/日期）、排序、分页，全部由 PostgREST URL 参数驱动
+* *订单详情* — 完整订单信息，含明细行聚合（json_agg）和 JSONB 扩展信息
+* *产品查询* — 产品目录 + JSONB 规格展示 + Top 10 销量排行
+
+h2. 6 个 SQL 视图
+
+|| 视图 || PG 特性 || 用途 ||
+| monthly_dashboard | 物化视图 + 聚合函数 | 月度看板（预计算） |
+| country_sales_ranking | RANK() OVER (PARTITION BY month) | 国家销售排名 |
+| product_ranking | SUM() + GROUP BY | 产品排行榜 |
+| order_details | JOIN + json_agg() | 订单详情（含明细行聚合） |
+| channel_analysis | 聚合 + GROUP BY | 渠道分析 |
+| order_status_summary | COUNT + GROUP BY | 订单状态汇总 |
+
+h2. PG 特性亮点
+
+h3. JSONB 灵活存储
+
+不同品类充电宝存储完全不同的规格参数，无需 EAV 表或 DDL 变更：
+
+{code:sql}
+-- Slim 产品
+{"capacity": "5000mAh", "weight": "113g", "ports": "USB-C", "thickness": "6.5mm"}
+
+-- Solar 产品
+{"capacity": "20000mAh", "solar_panel": "monocrystalline", "waterproof": "IP67"}
+
+-- MagSafe 产品
+{"capacity": "5000mAh", "magsafe_compatible": true, "wireless_power": "15W"}
+{code}
+
+h3. 窗口函数示例
+
+{code:sql}
+CREATE VIEW country_sales_ranking AS
+SELECT
+  DATE_TRUNC('month', o.order_date)::date AS month,
+  c.country,
+  SUM(o.total_amount) AS monthly_sales,
+  COUNT(*) AS order_count,
+  RANK() OVER (
+    PARTITION BY DATE_TRUNC('month', o.order_date)
+    ORDER BY SUM(o.total_amount) DESC
+  ) AS rank
+FROM orders o
+JOIN customers c ON o.customer_id = c.id
+GROUP BY month, c.country;
+{code}
+
+h3. 物化视图
+
+{code:sql}
+CREATE MATERIALIZED VIEW monthly_dashboard AS
+SELECT ... FROM orders GROUP BY month;
+
+-- 无锁刷新（不阻塞读查询）
+REFRESH MATERIALIZED VIEW CONCURRENTLY monthly_dashboard;
+{code}
+
+h2. API 端点列表
+
+|| 方法 || 路径 || 说明 ||
+| GET | /orders | 订单列表（筛选 / 排序 / 分页） |
+| GET | /order_details | 订单详情（自动关联 + JSON 聚合） |
+| GET | /customers | 客户列表 |
+| GET | /products | 产品目录（JSONB 规格查询） |
+| GET | /monthly_dashboard | 月度销售看板（物化视图） |
+| GET | /country_sales_ranking | 国家销售排名（窗口函数） |
+| GET | /product_ranking | 产品排名 |
+| GET | /channel_analysis | 渠道分析 |
+| GET | /order_status_summary | 订单状态汇总 |
+| POST | /orders | 创建订单 |
+| PATCH | /orders?id=eq.{id} | 更新订单状态 |
+
+{note:title=生产建议}
+* *外键约束非必需*：本 Demo 为演示 PostgREST Resource Embedding 定义了外键。生产环境建议使用 SQL 视图封装 JOIN 逻辑，避免高并发写入时的性能开销。
+* *安全加固*：接入 JWT/OAuth、启用 RLS、Nginx SSL、速率限制。
+* *性能优化*：物化视图定期刷新（pg_cron）、JSONB GIN 索引、pg_stat_statements 监控慢查询。
+{note}

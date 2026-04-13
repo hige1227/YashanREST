@@ -1,0 +1,97 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: sales-pg
+    restart: unless-stopped
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_USER: pgadmin
+      POSTGRES_PASSWORD: pg@tplink2026
+      POSTGRES_DB: sales_demo
+      TZ: Asia/Shanghai
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ../phase0-foundation/init-extensions.sql:/docker-entrypoint-initdb.d/01-extensions.sql
+      - ./sql/01-schema.sql:/docker-entrypoint-initdb.d/02-schema.sql
+      - ./sql/02-views.sql:/docker-entrypoint-initdb.d/03-views.sql
+      - ./sql/03-seed-data.sql:/docker-entrypoint-initdb.d/04-seed-data.sql
+      - ./sql/04-permissions.sql:/docker-entrypoint-initdb.d/05-permissions.sql
+    command: >
+      postgres
+        -c shared_preload_libraries='pg_stat_statements'
+        -c pg_stat_statements.track=all
+        -c log_min_duration_statement=500
+        -c max_connections=200
+        -c work_mem=16MB
+    shm_size: '256m'
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pgadmin -d sales_demo"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  postgrest:
+    image: postgrest/postgrest:v12.2.3
+    container_name: sales-postgrest
+    restart: unless-stopped
+    ports:
+      - "3001:3000"
+    environment:
+      PGRST_DB_URI: postgres://authenticator:postgrest%402026@postgres:5432/sales_demo
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_ANON_ROLE: web_anon
+      PGRST_SERVER_PORT: 3000
+      PGRST_DB_POOL: 10
+      PGRST_MAX_ROWS: 1000
+      PGRST_OPENAPI_SERVER_PROXY_URI: http://localhost:3001
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Vue 3 前端 — Nginx 托管 + 反向代理 PostgREST
+  frontend:
+    build: ./frontend
+    container_name: sales-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - postgrest
+
+  # NocoDB — 零代码管理后台（Phase 1B）
+  nocodb:
+    image: nocodb/nocodb:0.301.1
+    container_name: sales-nocodb
+    restart: unless-stopped
+    ports:
+      - "8090:8080"
+    environment:
+      NC_AUTH_JWT_SECRET: "nocodb-jwt-secret-tplink-2026"
+      NC_PUBLIC_URL: "http://localhost:8090"
+      NC_ALLOW_LOCAL_HOOKS: "true"
+      SSRF_ALLOWED_DOMAINS: "postgres"
+      TZ: Asia/Shanghai
+    volumes:
+      - nocodb_data:/usr/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Swagger UI — API文档可视化（演示用）
+  swagger:
+    image: swaggerapi/swagger-ui
+    container_name: sales-swagger
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      API_URL: http://localhost:3001/
+
+volumes:
+  pg_data:
+    driver: local
+  nocodb_data:
+    driver: local

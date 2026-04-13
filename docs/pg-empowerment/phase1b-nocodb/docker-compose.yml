@@ -1,0 +1,35 @@
+version: '3.8'
+
+# Phase 1B: 在Phase 1A基础上加入NocoDB
+# 用法: 先启动 phase1a 的 docker-compose，再启动这个
+# 或者把这个和 phase1a 的配置合并
+
+services:
+  nocodb:
+    image: nocodb/nocodb:latest
+    container_name: sales-nocodb
+    restart: unless-stopped
+    ports:
+      - "8090:8080"
+    environment:
+      NC_DB: "pg://postgres:5432?u=pgadmin&p=pg@tplink2026&d=sales_demo"
+      NC_AUTH_JWT_SECRET: "nocodb-jwt-secret-tplink-2026"
+      NC_PUBLIC_URL: "http://localhost:8090"
+      TZ: Asia/Shanghai
+    volumes:
+      - nocodb_data:/usr/app/data
+    # 连接到phase1a的网络（如果两个compose分开启动）
+    # 方案1: 使用external network
+    # networks:
+    #   - phase1a-postgrest-demo_default
+    # 方案2: 直接用宿主机地址
+    # 把 NC_DB 中的 postgres 改为 host.docker.internal
+
+volumes:
+  nocodb_data:
+    driver: local
+
+# 如果需要连接phase1a的网络:
+# networks:
+#   phase1a-postgrest-demo_default:
+#     external: true
