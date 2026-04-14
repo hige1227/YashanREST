@@ -48,3 +48,12 @@ keys/
 # Build output
 dist/
 bin/
+
+# Vendor binaries and archives
+docs/*.zip
+odbc64/
+local/
+.playwright-mcp/
+
+# Logs
+*.log
