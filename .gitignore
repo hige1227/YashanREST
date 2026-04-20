@@ -49,11 +49,22 @@ keys/
 dist/
 bin/
 
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
 # Vendor binaries and archives
 docs/*.zip
+docs/soft/*.zip
 odbc64/
 local/
 .playwright-mcp/
+
+# Archived / trashed / soft
+**/_archive/
+**/soft/
+soft/
 
 # Logs
 *.log

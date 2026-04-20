@@ -9,6 +9,7 @@ import (
 
 	"yashanrest/internal/dbpool"
 	"yashanrest/internal/introspection"
+	"yashanrest/internal/middleware"
 )
 
 const probeTimeout = 3 * time.Second
@@ -19,6 +20,7 @@ func Router(pool *dbpool.Pool, registry *introspection.Registry) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(gin.Recovery())
+	r.Use(middleware.AuditMiddleware(pool.DB(), nil))
 
 	h := &handler{pool: pool}
 
@@ -26,10 +28,17 @@ func Router(pool *dbpool.Pool, registry *introspection.Registry) *gin.Engine {
 
 	// Register dynamic collection routes from schema registry
 	registerCollectionRoutes(r, pool.DB(), registry)
+	registerWriteRoutes(r, pool.DB(), registry)
 	registerOpenAPIRoute(r, registry, apiVersion)
 
 	// Register RPC routes
 	registerRPCRoutes(r, pool.DB())
+
+	// Register vector search routes
+	registerVectorRoutes(r, pool.DB())
+
+	// Register admin routes for console
+	registerAdminRoutes(r, pool.DB(), registry)
 
 	// Register developer console
 	RegisterConsoleRoutes(r)

@@ -46,7 +46,7 @@ func GenerateOpenAPISpec(registry *introspection.Registry, version string) OpenA
 
 		for _, col := range table.Columns {
 			prop := map[string]interface{}{
-				"type":   col.JSONType,
+				"type":     col.JSONType,
 				"x-db-type": col.DataType,
 			}
 			if !col.Nullable {
@@ -62,9 +62,9 @@ func GenerateOpenAPISpec(registry *introspection.Registry, version string) OpenA
 			"x-db-type":  table.Type,
 		}
 
-		// Add GET path
+		// Build path with GET (and write ops for tables)
 		path := "/api/" + name
-		spec.Paths[path] = map[string]interface{}{
+		pathObj := map[string]interface{}{
 			"get": map[string]interface{}{
 				"summary":     "List " + name,
 				"operationId": "list_" + name,
@@ -107,6 +107,56 @@ func GenerateOpenAPISpec(registry *introspection.Registry, version string) OpenA
 				},
 			},
 		}
+
+		// Add write operations for tables only (not views)
+		if table.Type == "table" {
+			pathObj["post"] = map[string]interface{}{
+				"summary":     "Create " + name,
+				"operationId": "create_" + name,
+				"tags":        []string{name},
+				"requestBody": map[string]interface{}{
+					"required": true,
+					"content": map[string]interface{}{
+						"application/json": map[string]interface{}{
+							"schema": map[string]interface{}{"$ref": "#/components/schemas/" + name},
+						},
+					},
+				},
+				"responses": map[string]interface{}{
+					"201": map[string]interface{}{"description": "Created"},
+					"400": map[string]interface{}{"description": "Invalid input"},
+					"409": map[string]interface{}{"description": "Unique constraint violation"},
+				},
+			}
+			pathObj["patch"] = map[string]interface{}{
+				"summary":     "Update " + name,
+				"operationId": "update_" + name,
+				"tags":        []string{name},
+				"requestBody": map[string]interface{}{
+					"required": true,
+					"content": map[string]interface{}{
+						"application/json": map[string]interface{}{
+							"schema": map[string]interface{}{"$ref": "#/components/schemas/" + name},
+						},
+					},
+				},
+				"responses": map[string]interface{}{
+					"200": map[string]interface{}{"description": "Updated"},
+					"400": map[string]interface{}{"description": "No filter or invalid input"},
+				},
+			}
+			pathObj["delete"] = map[string]interface{}{
+				"summary":     "Delete " + name,
+				"operationId": "delete_" + name,
+				"tags":        []string{name},
+				"responses": map[string]interface{}{
+					"200": map[string]interface{}{"description": "Deleted"},
+					"400": map[string]interface{}{"description": "No filter provided"},
+				},
+			}
+		}
+
+		spec.Paths[path] = pathObj
 	}
 
 	spec.Components = map[string]interface{}{

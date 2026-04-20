@@ -1,0 +1,28 @@
+version: "3.8"
+
+services:
+  yashandb:
+    image: yashandb:yashandb-image-23.4.1.109-linux-x86_64
+    container_name: yashandb
+    ports:
+      - "1688:1688"
+    volumes:
+      - yashandb_data:/home/yashan
+    restart: unless-stopped
+
+  yashanrest:
+    build: .
+    container_name: yashanrest
+    ports:
+      - "8080:8080"
+    depends_on:
+      - yashandb
+    environment:
+      - YASDB_HOST=yashandb
+      - YASDB_PORT=1688
+      - YASDB_USER=sys
+      - YASDB_PASSWORD=mysecret
+    restart: unless-stopped
+
+volumes:
+  yashandb_data:

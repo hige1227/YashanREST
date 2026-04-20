@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -94,6 +95,7 @@ var (
 	procCommit        *syscall.Proc
 	procRollback      *syscall.Proc
 	procGetDiagRec    *syscall.Proc
+	procBindParam     *syscall.Proc
 )
 
 func loadYascli() error {
@@ -133,6 +135,7 @@ func loadYascli() error {
 		procCommit = yascli.MustFindProc("yacCommit")
 		procRollback = yascli.MustFindProc("yacRollback")
 		procGetDiagRec = yascli.MustFindProc("yacGetDiagRec")
+		procBindParam = yascli.MustFindProc("yacBindParameter")
 	})
 	return yascliErr
 }
@@ -156,6 +159,8 @@ const (
 
 	yacNullData = -1
 	yacNTS      = ^uintptr(1) // -2 = YAC_NULL_TERM_STR
+
+	yacParamInput = 1 // YAC_PARAM_INPUT
 )
 
 func getDiagError() string {
@@ -330,6 +335,10 @@ func (c *yasConn) ExecContext(_ context.Context, query string, args []driver.Nam
 		procFreeHandle.Call(uintptr(yacHandleStmt), hStmt)
 		return nil, fmt.Errorf("exec failed: %s", errMsg)
 	}
+
+	// Auto-commit DML statements (YashanDB is not autocommit by default)
+	procCommit.Call(c.hConn)
+
 	procFreeHandle.Call(uintptr(yacHandleStmt), hStmt)
 	return driver.RowsAffected(0), nil
 }
@@ -429,14 +438,32 @@ func (s *yasStmt) Close() error {
 func (s *yasStmt) NumInput() int { return -1 }
 
 func (s *yasStmt) Exec(args []driver.Value) (driver.Result, error) {
+	// Bind parameters if provided
+	for i, arg := range args {
+		if err := bindValue(s.hStmt, uint16(i+1), arg); err != nil {
+			return nil, err
+		}
+	}
 	ret, _, _ := procExecute.Call(s.hStmt)
 	if int32(ret) != yacSuccess {
 		return nil, fmt.Errorf("execute failed: %s", getDiagError())
 	}
+
+	// Auto-commit DML statements
+	s.conn.mu.Lock()
+	procCommit.Call(s.conn.hConn)
+	s.conn.mu.Unlock()
+
 	return driver.RowsAffected(0), nil
 }
 
 func (s *yasStmt) Query(args []driver.Value) (driver.Rows, error) {
+	// Bind parameters if provided
+	for i, arg := range args {
+		if err := bindValue(s.hStmt, uint16(i+1), arg); err != nil {
+			return nil, err
+		}
+	}
 	ret, _, _ := procExecute.Call(s.hStmt)
 	if int32(ret) != yacSuccess {
 		return nil, fmt.Errorf("execute query failed: %s", getDiagError())
@@ -533,6 +560,51 @@ func Open(dsn string) (*sql.DB, error) {
 }
 
 func SetLogger(_ *slog.Logger) {}
+
+// bindValue binds a Go value to a prepared statement parameter using yacBindParameter.
+func bindValue(hStmt uintptr, idx uint16, val interface{}) error {
+	var buf []byte
+	var indicator int32
+
+	switch v := val.(type) {
+	case string:
+		buf = []byte(v)
+	case int64:
+		buf = []byte(strconv.FormatInt(v, 10))
+	case float64:
+		buf = []byte(strconv.FormatFloat(v, 'f', -1, 64))
+	case bool:
+		if v {
+			buf = []byte("1")
+		} else {
+			buf = []byte("0")
+		}
+	case nil:
+		indicator = yacNullData
+		buf = make([]byte, 1)
+	default:
+		buf = []byte(fmt.Sprintf("%v", v))
+	}
+
+	if len(buf) == 0 {
+		buf = make([]byte, 1)
+	}
+
+	ret, _, _ := procBindParam.Call(
+		hStmt,
+		uintptr(idx),
+		uintptr(yacParamInput),
+		uintptr(yacSQLTVarchar),
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(len(buf)),
+		uintptr(len(buf)),
+		uintptr(unsafe.Pointer(&indicator)),
+	)
+	if int32(ret) != yacSuccess {
+		return fmt.Errorf("bind param %d failed: %s", idx, getDiagError())
+	}
+	return nil
+}
 
 func toNamedValues(args []driver.Value) []driver.NamedValue {
 	nv := make([]driver.NamedValue, len(args))
